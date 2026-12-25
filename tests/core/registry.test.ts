@@ -8,9 +8,16 @@ function dummy(id: string, language = "python"): Detector {
 
 it("公開一覧は検出関数を含まず、呼び出し元の変更が残らない", () => {
   const items = listDetectors("python");
-  expect(items).toEqual([{ id: "bfs", language: "python", displayName: "BFS" }]);
+  expect(items).toEqual([
+    { id: "bfs", language: "python", displayName: "BFS" },
+    { id: "dfs", language: "python", displayName: "DFS" },
+    { id: "binary-search", language: "python", displayName: "Binary Search" },
+    { id: "prefix-sum", language: "python", displayName: "Prefix Sum" },
+    { id: "union-find", language: "python", displayName: "Union-Find" },
+    { id: "dijkstra", language: "python", displayName: "Dijkstra" },
+  ]);
   items.pop();
-  expect(listDetectors("python")).toHaveLength(1);
+  expect(listDetectors("python")).toHaveLength(6);
 });
 
 it("同一言語での重複登録を拒否する", () => {

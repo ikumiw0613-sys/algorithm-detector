@@ -18,6 +18,58 @@ beforeAll(async () => {
 afterEach(() => { vi.restoreAllMocks(); });
 afterAll(() => analyzer?.dispose());
 
+it("6種類の検出器を共有 AST で実行し、ID で選択できる", () => {
+  const source = sample + `
+from bisect import bisect_right as boundary
+from itertools import accumulate
+from atcoder.dsu import DSU
+from heapq import heappop, heappush
+private_sums = list(accumulate(xs))
+pos = boundary(private_sums, limit)
+groups = DSU(n)
+groups.merge(a, b)
+def visit(node):
+    for child in tree[node]: visit(child)
+while tasks:
+    elapsed, here = heappop(tasks)
+    if elapsed != dist[here]: continue
+    for dest, weight in roads[here]:
+        new_cost = elapsed + weight
+        if new_cost < dist[dest]:
+            dist[dest] = new_cost
+            heappush(tasks, (new_cost, dest))`;
+  const result = analyzer.analyze({ ...request, source });
+  const ids = ["bfs", "dfs", "binary-search", "prefix-sum", "union-find", "dijkstra"];
+  expect(result.detections.map(d => d.algorithmId)).toEqual(ids);
+  for (const [i, detector] of ids.entries()) {
+    const selected = analyzer.analyze({ ...request, source, detectors: [detector] });
+    expect(selected.detections).toEqual([result.detections[i]]);
+  }
+  expect(JSON.stringify(result)).not.toContain("private_");
+});
+
+it("import だけでは検出せず、別の解析に別名を持ち越さない", () => {
+  const source = "from bisect import bisect_left as f\nimport itertools, heapq\nfrom atcoder.dsu import DSU";
+  expect(analyzer.analyze({ ...request, source }).detections).toEqual([]);
+  expect(analyzer.analyze({ ...request, source: "f(xs,k)\nDSU(100)\nitertools.accumulate(xs)" }).detections)
+    .toEqual([]);
+});
+
+it("BFS と DFS の混在、選択実行、本文の非開示", () => {
+  const source = sample + `\ndef private_walk(v, p):
+    for w in adj[v]:
+        if w != p: private_walk(w, v)`;
+  const both = analyzer.analyze({ ...request, source });
+  expect(both.detections.map(d => d.algorithmId)).toEqual(["bfs", "dfs"]);
+  const only = analyzer.analyze({ ...request, source, detectors: ["dfs"] });
+  expect(only.detections).toEqual([{
+    algorithmId: "dfs", algorithm: "DFS", confidence: "high",
+    evidence: { function: 8, neighbors: 9, parent: 10, recurse: 10 },
+  }]);
+  expect(JSON.stringify(both)).not.toContain("private_walk");
+  expect(analyzer.analyze({ ...request, detectors: ["dfs"] }).detections).toEqual([]);
+});
+
 it("公開 API から BFS の ID・表示名・確信度・行番号を取得できる", () => {
   expect(analyzer.analyze(request)).toEqual({
     language: "python",

@@ -1,4 +1,9 @@
 import { bfsDetector } from "../detectors/python/bfs/index.ts";
+import { dfsDetector } from "../detectors/python/dfs/index.ts";
+import { binarySearchDetector } from "../detectors/python/binary-search/index.ts";
+import { prefixSumDetector } from "../detectors/python/prefix-sum/index.ts";
+import { unionFindDetector } from "../detectors/python/union-find/index.ts";
+import { dijkstraDetector } from "../detectors/python/dijkstra/index.ts";
 import { AnalysisError } from "./errors.ts";
 import type { DetectionResult, Detector, DetectorInfo } from "./types.ts";
 
@@ -39,7 +44,14 @@ export class Registry<Result extends DetectionResult = DetectionResult> {
 }
 
 // ここに追加すると、公開 API の戻り値にも固有の evidence 型が反映される。
-const detectors = [bfsDetector] as const;
+const detectors = [
+  bfsDetector,
+  dfsDetector,
+  binarySearchDetector,
+  prefixSumDetector,
+  unionFindDetector,
+  dijkstraDetector,
+] as const;
 export type RegisteredDetection = ReturnType<typeof detectors[number]["detect"]>[number];
 export const registry = new Registry<RegisteredDetection>(detectors);
 

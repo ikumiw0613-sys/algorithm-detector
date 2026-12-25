@@ -49,6 +49,8 @@ export const exampleDetector = {
 
 - [ast.ts](../src/utils/python/ast.ts) の `children` はコメントを除いた名前付きの子を返します。`field` は必須フィールド用です。省略可能な項目には `node.childForFieldName(...)` を使います。
 - 同ファイルの `unwrap` は括弧を外し、`parts` はタプルなどの要素を返します。`names` は識別子の一覧、`args` は call の引数を取得します。
+- [scan.ts](../src/utils/python/scan.ts) の `scanPython` は出現順にノードとスコープ、import の対応表を渡します。`importedCall` は表を参照して呼び出し元の完全名を返します。対応表は走査中に変わるため、その場で解決してください。
+- [subscript.ts](../src/utils/python/subscript.ts) の `cell` で、配列の参照先と 1〜2 次元の添字ノードを取り出せます。
 - [queue.ts](../src/utils/python/queue.ts) の `isDequeCall` と `queueMethod` で deque の生成や呼び出し元を確認できます。`extractQueueVariables` はファイル全体の名前を集めるため、単独では同一スコープや処理順序を保証しません。
 - スコープや分岐の扱いは [BFS の scan](../src/detectors/python/bfs/detect.ts) を参照してください。BFS の訪問判定や距離更新は固有のルールです。別の検出器の結果を前提にしません。
 
@@ -69,7 +71,10 @@ export const exampleDetector = {
 import { exampleDetector } from "../detectors/python/example/index.ts";
 
 // 既存の配列を更新する
-const detectors = [bfsDetector, exampleDetector] as const;
+const detectors = [
+  bfsDetector, dfsDetector, binarySearchDetector, prefixSumDetector,
+  unionFindDetector, dijkstraDetector, exampleDetector,
+] as const;
 ```
 
 配列順が実行順になります。`RegisteredDetection` は各 detect の戻り値から自動で導出されます。呼び出し側では `detection.algorithm` を判定して固有の根拠を参照できます。新しい言語を扱う場合はパーサーと解析側の対応が別途必要です。

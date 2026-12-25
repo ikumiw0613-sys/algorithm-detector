@@ -1,0 +1,78 @@
+import { afterAll, beforeAll, expect, it } from "vitest";
+import type { Parser } from "web-tree-sitter";
+import { loadLocalParser } from "../../../examples/setup.ts";
+import { inspectPython } from "../../../src/parsers/python.ts";
+import { detectPrefixSum } from "../../../src/detectors/python/prefix-sum/index.ts";
+
+let parser: Parser;
+beforeAll(async () => { parser = await loadLocalParser(); });
+afterAll(() => parser?.delete());
+
+function detect(source: string) {
+  return inspectPython(parser, source, detectPrefixSum);
+}
+
+const one = "s=[0]*(n+1)\nfor i in range(n): s[i+1]=s[i]+a[i]";
+const two = `for y in range(h):
+    for x in range(w):
+        t[y+1][x+1] = a[y][x] + t[y][x+1] + t[y+1][x] - t[y][x]`;
+
+it("区間和の取得まで追跡する", () => {
+  expect(detect(one + "\nprint(s[r]-s[l-1])")).toEqual([{
+    algorithm: "Prefix Sum", confidence: "high", evidence: { loop: 2, update: 2, query: 3 },
+  }]);
+});
+
+it("二次元の包除と長方形の照会", () => {
+  expect(detect(two + "\nans=t[b][d]-t[a][d]-t[b][c]+t[a][c]")[0].evidence)
+    .toEqual({ loop: 2, update: 3, query: 4 });
+});
+
+it.each([
+  ["一次元", one, "medium"],
+  ["前の添字から加算", "for k in range(1,n): p[k]=v[k]+p[k-1]", "medium"],
+  ["インプレース", "for i in range(1,n): a[i]+=a[i-1]", "medium"],
+  ["enumerate", "for i,x in enumerate(data): s[i+1]=s[i]+x", "medium"],
+  ["append", "p=[0]\nfor x in a: p.append(p[-1]+x)", "medium"],
+  ["合計の履歴", "for x in a:\n total+=x\n out.append(total)", "medium"],
+  ["別配列の差は根拠にしない", one+"\nprint(t[r]-t[l])", "medium"],
+  ["再代入", one+"\ns=[]\nprint(s[r]-s[l])", "medium"],
+  ["別関数の差", one+"\ndef f(): return s[r]-s[l]", "medium"],
+  ["縦横の2回の走査", `for i in range(h):
+    for j in range(1,w): p[i][j]+=p[i][j-1]
+for i in range(1,h):
+    for j in range(w): p[i][j]+=p[i-1][j]`, "high"],
+  ["モジュールの別名", "import itertools as it\np=list(it.accumulate(a,initial=0))", "high"],
+  ["直接の別名", "from itertools import accumulate as acc\nprint(list(acc(xs)))", "high"],
+  ["加算演算子", "from itertools import accumulate\nimport operator as op\np=accumulate(data,op.add)", "high"],
+])("%s", (_, source, confidence) => {
+  expect(detect(source).map(r => r.confidence)).toEqual([confidence]);
+});
+
+it("accumulate の保存先を照合", () => {
+  const result = detect("from itertools import accumulate\np=list(accumulate(a))\nx=p[r]-p[l]");
+  expect(result[0].evidence).toEqual({ accumulate: 2, query: 3 });
+});
+
+it("0を先頭に追加した配列からの照会", () => {
+  const result = detect("from itertools import accumulate\np=[0]+list(accumulate(a))\nx=p[r]-p[l]");
+  expect(result[0].evidence).toEqual({ accumulate: 2, query: 3 });
+});
+
+it.each([
+  ["空", ""], ["単純合計", "for x in a: total += x"], ["sum", "total=sum(a)"],
+  ["別の関数", "p=list(accumulate(a))"], ["importのみ", "from itertools import accumulate"],
+  ["最大値", "from itertools import accumulate\np=accumulate(a,max)"],
+  ["乗算", "import itertools\np=itertools.accumulate(xs, lambda a,b:a*b)"],
+  ["単なる差分", "print(a[r]-a[l])"], ["同一添字", one.replace("s[i+1]", "s[i]")],
+  ["合計をリセットしてから保存", "for x in xs:\n t+=x\n t=0\n out.append(t)"],
+  ["隣接しない位置", one.replace("s[i+1]", "s[i+2]")],
+  ["別の保存先", one.replace("s[i]+", "t[i]+")],
+  ["移動平均", "for i in range(n): s[i+1]=s[i]+a[i]-a[i-k]"],
+  ["フィボナッチ", "for i in range(2,n): f[i]=f[i-1]+f[i-2]"],
+  ["二次元の対角補正なし", two.replace(" - t[y][x]", "")],
+  ["二次元の符号違い", two.replace(" - t[y][x]", " + t[y][x]")],
+  ["異なる軸の変数", one.replace("s[i]+", "s[j]+")],
+  ["定数によるカウント", "for i in range(n): dp[i+1]=dp[i]+1"],
+  ["文字列", "'for i in range(n): a[i]+=a[i-1]'"],
+])("%s を除外", (_, source) => { expect(detect(source)).toEqual([]); });
