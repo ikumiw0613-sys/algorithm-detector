@@ -1,0 +1,77 @@
+import type { Node, Parser } from "web-tree-sitter";
+import { createPythonParser, inspectPython } from "../parsers/python.ts";
+import { AnalysisError } from "./errors.ts";
+import { registry, type Registry, type RegisteredDetection } from "./registry.ts";
+import type { AnalysisResult, Analyzer, DetectionResult, Detector } from "./types.ts";
+
+export interface AnalyzerOptions {
+  pythonGrammar: Uint8Array;
+  runtimeWasmUrl?: string;
+}
+
+export async function createAnalyzer(options: AnalyzerOptions): Promise<Analyzer<RegisteredDetection>> {
+  const parser = await createPythonParser(options.pythonGrammar, options.runtimeWasmUrl);
+  return createPythonAnalyzer(parser, registry);
+}
+
+function runDetectors<R extends DetectionResult>(root: Node, detectors: Detector<R>[]) {
+  const detections: AnalysisResult<R>["detections"] = [];
+  try {
+    for (const detector of detectors) {
+      for (const result of detector.detect(root)) {
+        const { confidence } = result;
+        const evidence = Object.fromEntries(Object.entries(result.evidence));
+        if (result.algorithm !== detector.displayName ||
+            (confidence !== "high" && confidence !== "medium") ||
+            Object.values(evidence).some(line => !Number.isSafeInteger(line) || line < 1)) {
+          throw new AnalysisError("DETECTOR_FAILED");
+        }
+        // 検出器の余分なプロパティを転送しない。固有の根拠のキーはコピー前と同じ。
+        detections.push({
+          algorithmId: detector.id,
+          algorithm: detector.displayName,
+          confidence,
+          evidence,
+        } as R & { algorithmId: string });
+      }
+    }
+    return detections;
+  } catch {
+    // 一部の検出器だけ成功した場合も、部分的な結果を正常値として返さない。
+    throw new AnalysisError("DETECTOR_FAILED");
+  }
+}
+
+// Parser の所有権を受け取る。テストでも本番と同じ処理に独立した Registry を渡せる。
+export function createPythonAnalyzer<R extends DetectionResult>(
+  parser: Parser,
+  detectors: Registry<R>,
+): Analyzer<R> {
+  let disposed = false;
+  let busy = false;
+  return {
+    analyze({ language, source, detectors: ids }) {
+      if (disposed) throw new AnalysisError("DISPOSED");
+      if (busy) throw new AnalysisError("BUSY");
+      if (language !== "python") throw new AnalysisError("UNSUPPORTED_LANGUAGE");
+      const selected = detectors.select(language, ids);
+      if (!source.trim()) throw new AnalysisError("EMPTY_INPUT");
+
+      busy = true;
+      try {
+        return {
+          language,
+          detections: inspectPython(parser, source, root => runDetectors(root, selected)),
+        };
+      } finally {
+        busy = false;
+      }
+    },
+    dispose() {
+      if (busy) throw new AnalysisError("BUSY");
+      if (disposed) return;
+      disposed = true;
+      parser.delete();
+    },
+  };
+}

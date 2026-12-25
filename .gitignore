@@ -1,3 +1,7 @@
+# Node / TypeScript
+node_modules/
+coverage/
+
 # Virtual environment
 .venv/
 
