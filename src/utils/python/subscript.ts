@@ -1,5 +1,5 @@
 import type { Node } from "web-tree-sitter";
-import { children, field, parts, unwrap } from "./ast.ts";
+import { children, field, keyParts, unwrap } from "./ast.ts";
 import { id } from "./scan.ts";
 
 export interface Cell {
@@ -24,7 +24,9 @@ export function cell(node: Node): Cell | undefined {
   const indices: Node[] = [];
   while (expr.type === "subscript") {
     const [, ...keys] = children(expr);
-    indices.unshift(...keys.flatMap(parts));
+    const groups = keys.map(keyParts);
+    if (groups.some(group => !group.length)) return;
+    indices.unshift(...groups.flat());
     if (indices.length > 2) return;
     expr = field(expr, "value");
   }

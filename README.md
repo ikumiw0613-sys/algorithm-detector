@@ -265,11 +265,14 @@ docs/adding-detector.md      検出器を追加する手順
 
 ## 実装上の約束
 
+- 要素を順に取り出すだけの場所（for の対象、キューやスタックに入れる値、同時代入）では、リストとタプルを同じ意味として扱います。添字、集合の要素、`+` での連結では区別します。前者は [ast.ts](src/utils/python/ast.ts) の `isSequence` と `parts`、後者は `keyParts` と `keyNames` を使います。
 - `inspectPython` のコールバックは同期処理に限定します。Node や Tree を返したり保持したりせず、必要な特徴だけを返します。低水準の `createPythonParser` を直接使う場合は呼び出し元で `parser.delete()` を実行します。
 - テストには自作の例だけを使います。ブラウザ公開前に処理時間や通信・保存の検証が必要です。現時点では Worker やタイムアウトはありません。
 - 本人が担当する基本ルールと既存 Python ファイルを無断で変更しません。実装や仕様を変更したら同じ変更内で README も更新します。
 
 ## 検証状況
+
+リストとタプルの扱いを6検出器で見直し、テストを47件追加して Vitest 全356件と TypeScript 型チェックが成功しました。
 
 4 検出器の追加時点で Vitest 全 309 件と TypeScript 型チェックが成功しました。既存 171 件に [二分探索 30 件](tests/detectors/python/binary-search.test.ts)、[累積和 36 件](tests/detectors/python/prefix-sum.test.ts)、[Union-Find 31 件](tests/detectors/python/union-find.test.ts)、[ダイクストラ法 39 件](tests/detectors/python/dijkstra.test.ts)、公開 API 2 件を追加しました。公開 API では 6 種類の同時検出・単独実行・import の分離を確認しています。
 

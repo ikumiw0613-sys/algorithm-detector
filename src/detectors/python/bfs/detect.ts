@@ -1,7 +1,7 @@
 import type { Node } from "web-tree-sitter";
 import type { DetectionResult } from "../../../core/types.ts";
 import { isDequeCall, queueMethod } from "../../../utils/python/queue.ts";
-import { args, children, field, names, parts, unwrap } from "../../../utils/python/ast.ts";
+import { args, children, field, keyNames, names, parts, unwrap } from "../../../utils/python/ast.ts";
 import {
   cell, guards, incrementsDistance, queueCondition, references, same, type Cell, type Guard,
 } from "./expressions.ts";
@@ -129,7 +129,7 @@ function processCall(state: State, call: Node, line: number) {
       visit.append = line;
     }
     if (visit.kind === "set" && receiver === visit.store && method === "add" &&
-        same(names(argumentsList[0]), ids)) {
+        same(keyNames(argumentsList[0]), ids)) {
       visit.mark = line;
     }
     record(state, visit);

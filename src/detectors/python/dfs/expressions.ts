@@ -1,5 +1,5 @@
 import type { Node } from "web-tree-sitter";
-import { args, children, field, names, unwrap } from "../../../utils/python/ast.ts";
+import { args, children, field, isSequence, keyNames, unwrap } from "../../../utils/python/ast.ts";
 import { queueMethod } from "../../../utils/python/queue.ts";
 
 export function identifier(node: Node): string {
@@ -79,7 +79,7 @@ export function unitStep(values: Node[], current: string[]): string | undefined 
 }
 
 export function fourNeighbors(node: Node, current: string[]): boolean {
-  if (node.type !== "list" && node.type !== "tuple") return false;
+  if (!isSequence(node)) return false;
   const pairs = children(node);
   if (pairs.length !== 4) return false;
   const steps = pairs.map(pair => unitStep(children(pair), current));
@@ -110,7 +110,7 @@ export function flag(node: Node): Visit | undefined {
   while (base.type === "subscript") {
     if (shape.length === 2) return;
     const [, ...indices] = children(base);
-    const groups = indices.map(names);
+    const groups = indices.map(keyNames);
     if (!groups.length || groups.some(group => !group.length)) return;
     const ids = groups.flat();
     key.unshift(...ids);
@@ -156,7 +156,7 @@ export function addConditions(state: Conditions, node: Node, truth: boolean) {
   const op = field(test, "operators").type;
   if (op === (truth ? "not in" : "in") && identifier(right)) {
     state.unvisited.push({
-      store: right.text, shape: "set", key: names(left), line, position: test.startIndex,
+      store: right.text, shape: "set", key: keyNames(left), line, position: test.startIndex,
     });
   }
   if (op === (truth ? "!=" : "==") && identifier(left) && identifier(right)) {

@@ -155,3 +155,81 @@ describe("除外する処理", () => {
     expect(() => detect(distance + "\nprivate_marker = (")).toThrow(/^Invalid Python syntax$/);
   });
 });
+
+describe("リストとタプル", () => {
+  const neighbors = (iterable: string) => `q = deque([(0, 0)])
+while q:
+    y, x = q.popleft()
+    for ny, nx in ${iterable}:
+        if 0 <= ny < h and 0 <= nx < w and not seen[ny][nx]:
+            seen[ny][nx] = True
+            q.append((ny, nx))`;
+  const keyed = (test: string, mark: string) => `q = deque([(0, 0)])
+while q:
+    y, x = q.popleft()
+    for dy, dx in directions:
+        ny, nx = y + dy, x + dx
+        if ${test}:
+            ${mark}
+            q.append((ny, nx))`;
+
+  it.each([
+    "((y, x+1), (y, x-1), (y+1, x), (y-1, x))",
+    "[(y, x+1), (y, x-1), (y+1, x), (y-1, x)]",
+    "([y, x+1], [y, x-1], [y+1, x], [y-1, x])",
+    "[[y, x+1], [y, x-1], [y+1, x], [y-1, x]]",
+  ])("隣接座標の列挙 %s を同じ意味として扱う", iterable => {
+    expect(detect(neighbors(iterable))).toHaveLength(1);
+  });
+
+  it.each(["(v + 1, v - 1)", "[v + 1, v - 1]"])("一次元の移動先 %s を扱う", iterable => {
+    expect(detect(`q = deque([s])
+while q:
+    v = q.popleft()
+    for w in ${iterable}:
+        if d[w] == -1:
+            d[w] = d[v] + 1
+            q.append(w)`)[0]?.confidence).toBe("high");
+  });
+
+  it("偶奇と高さで進む向きが変わるグリッドを検出する", () => {
+    expect(detect(`def bfs(r,c):
+  q = deque()
+  q.append([r,c,0])
+  visited = [[False]*N for _ in range(N)]
+  while q:
+    nr,nc,check = q.popleft()
+    tmp = A[nr][nc]
+    for rr,cc in [[nr,nc+1],[nr,nc-1],[nr+1,nc],[nr-1,nc]]:
+      if 0 <= rr < N and  0<= cc < N:
+        if A[rr][cc] > tmp and not(visited[rr][cc]) and check % 2 == 1:
+          q.append([rr,cc,check+1])
+          visited[rr][cc] = True
+        elif A[rr][cc] < tmp and not(visited[rr][cc]) and check % 2 == 0:
+          q.append([rr,cc,check+1])
+          visited[rr][cc] = True`)).toHaveLength(1);
+  });
+
+  it.each([
+    "[[0, 1], [1, 0]]", "[[r, c+1], [r+1, c]]", "[]", "[['y', 'x']]", "[[p.y, p.x]]",
+  ])("現在地を使わない列挙 %s は隣接とみなさない", iterable => {
+    expect(detect(neighbors(iterable))).toEqual([]);
+  });
+
+  it.each([
+    ["not seen[ny, nx]", "seen[ny, nx] = True"],
+    ["not seen[(ny, nx)]", "seen[(ny, nx)] = True"],
+    ["(ny, nx) not in seen", "seen.add((ny, nx))"],
+  ])("タプルのキー %s を扱う", (test, mark) => {
+    expect(detect(keyed(test, mark))).toHaveLength(1);
+  });
+
+  it.each([
+    ["not seen[[ny, nx]]", "seen[[ny, nx]] = True"],
+    ["[ny, nx] not in seen", "seen.add([ny, nx])"],
+    ["[ny, nx] not in seen", "seen.add((ny, nx))"],
+    ["(ny, nx) not in seen", "seen.add([ny, nx])"],
+  ])("リストをキーにした %s / %s は訪問管理とみなさない", (test, mark) => {
+    expect(detect(keyed(test, mark))).toEqual([]);
+  });
+});

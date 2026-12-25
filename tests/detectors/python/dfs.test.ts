@@ -211,3 +211,45 @@ describe("DFS から除外する処理", () => {
     expect(detect(recursive)).toHaveLength(1);
   });
 });
+
+describe("リストとタプル", () => {
+  const neighbors = (iterable: string) => `def walk(y, x):
+    seen[y][x] = True
+    for ny, nx in ${iterable}:
+        if not seen[ny][nx]:
+            walk(ny, nx)`;
+  const keyed = (test: string, mark: string, push = "(ny, nx)") => `work = [(0, 0)]
+while work:
+    y, x = work.pop()
+    for dy, dx in directions:
+        ny, nx = y + dy, x + dx
+        if ${test}:
+            ${mark}
+            work.append(${push})`;
+
+  it.each([
+    "((y, x+1), (y, x-1), (y+1, x), (y-1, x))",
+    "[(y, x+1), (y, x-1), (y+1, x), (y-1, x)]",
+    "([y, x+1], [y, x-1], [y+1, x], [y-1, x])",
+    "[[y, x+1], [y, x-1], [y+1, x], [y-1, x]]",
+  ])("隣接座標の列挙 %s を同じ意味として扱う", iterable => {
+    expect(detect(neighbors(iterable))).toHaveLength(1);
+  });
+
+  it.each(["(ny, nx)", "[ny, nx]"])("スタックの要素 %s を扱う", push => {
+    expect(detect(keyed("not seen[ny][nx]", "seen[ny][nx] = True", push))).toHaveLength(1);
+  });
+
+  it.each(["[[0, 1], [0, -1], [1, 0], [-1, 0]]", "[[r, c+1], [r, c-1], [r+1, c], [r-1, c]]"])(
+    "現在地を使わない列挙 %s は隣接とみなさない", iterable => {
+      expect(detect(neighbors(iterable))).toEqual([]);
+    });
+
+  it.each([
+    ["not seen[[ny, nx]]", "seen[[ny, nx]] = True"],
+    ["[ny, nx] not in seen", "seen.add([ny, nx])"],
+    ["[ny, nx] not in seen", "seen.add((ny, nx))"],
+  ])("リストをキーにした %s / %s は訪問管理とみなさない", (test, mark) => {
+    expect(detect(keyed(test, mark))).toEqual([]);
+  });
+});

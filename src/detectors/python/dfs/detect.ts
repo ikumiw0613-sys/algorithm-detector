@@ -1,6 +1,6 @@
 import type { Node } from "web-tree-sitter";
 import type { DetectionResult } from "../../../core/types.ts";
-import { args, children, field, names, parts, unwrap } from "../../../utils/python/ast.ts";
+import { args, children, field, keyNames, names, parts, unwrap } from "../../../utils/python/ast.ts";
 import { isDequeCall, queueMethod } from "../../../utils/python/queue.ts";
 import {
   addConditions, adjacencySource, coordinateSource, flag, fourNeighbors, identifier, parameters,
@@ -173,7 +173,7 @@ function call(state: State, node: Node) {
     }
   } else if (method === "add" && receiver && values.length === 1) {
     mark(state, {
-      store: receiver, shape: "set", key: names(values[0]), line, position: node.startIndex,
+      store: receiver, shape: "set", key: keyNames(values[0]), line, position: node.startIndex,
     });
   } else if (!search.stack && identifier(field(node, "function")) === search.name) {
     transition(state, values, line);

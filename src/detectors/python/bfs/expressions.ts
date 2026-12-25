@@ -1,5 +1,5 @@
 import type { Node } from "web-tree-sitter";
-import { args, children, field, names, unwrap } from "../../../utils/python/ast.ts";
+import { args, children, field, isSequence, keyNames, unwrap } from "../../../utils/python/ast.ts";
 
 export function queueCondition(condition: Node): string | undefined {
   let test = unwrap(condition);
@@ -23,7 +23,7 @@ export function references(expr: Node, vars: string[]): boolean {
   if (expr.type === "identifier") return vars.includes(expr.text);
   if (expr.type === "subscript") return references(field(expr, "subscript"), vars);
   if (expr.type === "call") return args(expr).some(arg => references(arg, vars));
-  if (expr.type === "binary_operator" || expr.type === "tuple") {
+  if (expr.type === "binary_operator" || isSequence(expr)) {
     return children(expr).some(child => references(child, vars));
   }
   return false;
@@ -44,7 +44,7 @@ export function cell(expr: Node): Cell | undefined {
     const [, ...keys] = children(expr);
     const before = indices.length;
     for (const key of keys.reverse()) {
-      const ids = names(key);
+      const ids = keyNames(key);
       if (!ids.length) return;
       indices.push(...ids.reverse());
     }
@@ -84,7 +84,7 @@ export function guards(test: Node, truth: boolean): Guard[] {
   const [left, right] = operands;
   const op = field(test, "operators").type;
   if (op === (truth ? "not in" : "in") && right.type === "identifier") {
-    return [{ store: right.text, indices: names(left), shape: "set", kind: "set", line }];
+    return [{ store: right.text, indices: keyNames(left), shape: "set", kind: "set", line }];
   }
   const target = cell(left);
   if (!target) return [];
