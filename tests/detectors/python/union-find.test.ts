@@ -83,3 +83,15 @@ it.each([
   ["別々の分岐", find+"\ndef join(a,b):\n if ok: x=top(a)\n else: y=top(b)\n p[x]=y"],
   ["コメントと文字列", "# import atcoder.dsu\n'from atcoder.dsu import DSU'"],
 ])("%s を除外", (_, source) => { expect(detect(source)).toEqual([]); });
+
+it.each([
+  "a, b = find(a), find(b)", "(a, b) = (find(a), find(b))", "[a, b] = [find(a), find(b)]",
+])("代表元の同時代入 %s を同じ意味として扱う", assignment => {
+  expect(detect(`def find(x):
+    if p[x] == x: return x
+    p[x] = find(p[x])
+    return p[x]
+def unite(a, b):
+    ${assignment}
+    if a != b: p[a] = b`)).toHaveLength(1);
+});

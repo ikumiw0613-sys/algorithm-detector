@@ -76,3 +76,26 @@ it.each([
   ["定数によるカウント", "for i in range(n): dp[i+1]=dp[i]+1"],
   ["文字列", "'for i in range(n): a[i]+=a[i-1]'"],
 ])("%s を除外", (_, source) => { expect(detect(source)).toEqual([]); });
+
+it.each([
+  ["[0] + list(accumulate(a))", true],
+  ["(0,) + tuple(accumulate(a))", true],
+  // 連結できない組み合わせと、タプルではない (0) は累積和の配列とみなさない。
+  ["[0] + tuple(accumulate(a))", false],
+  ["(0,) + list(accumulate(a))", false],
+  ["(0) + tuple(accumulate(a))", false],
+])("先頭に 0 を付けた %s と区間和を対応付ける: %s", (value, query) => {
+  const [found] = detect(`from itertools import accumulate
+s = ${value}
+print(s[r] - s[l])`);
+  expect("query" in found.evidence).toBe(query);
+});
+
+it("二次元の添字はタプルを扱い、リストは同じ要素とみなさない", () => {
+  const table = (key: (y: string, x: string) => string) => `for i in range(h):
+    for j in range(w):
+        s[${key("i+1", "j+1")}] = s[${key("i", "j+1")}] + s[${key("i+1", "j")}] - s[${key("i", "j")}] + a[i][j]`;
+  expect(detect(table((y, x) => `${y}, ${x}`))).toHaveLength(1);
+  expect(detect(table((y, x) => `(${y}, ${x})`))).toHaveLength(1);
+  expect(detect(table((y, x) => `[${y}, ${x}]`))).toEqual([]);
+});

@@ -70,3 +70,12 @@ it.each([
   ["両端に同じ定数を代入", standard.replace("mid + 1", "0").replace("mid - 1","0")],
   ["判定だけ中点を参照", standard.replace("seq[mid] < key", "mid % 2 == 0")],
 ])("%s を除外", (_, source) => { expect(detect(source)).toEqual([]); });
+
+it.each(["l, r = 0, n", "(l, r) = (0, n)", "[l, r] = [0, n]"])(
+  "両端の初期化 %s は判定に影響しない", init => {
+    expect(detect(`${init}
+while r - l > 1:
+    m = (l + r) // 2
+    if a[m] < x: l = m
+    else: r = m`)).toHaveLength(1);
+  });

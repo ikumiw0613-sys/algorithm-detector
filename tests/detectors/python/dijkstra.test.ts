@@ -86,3 +86,25 @@ it.each([
   ["方向とは無関係な座標", grid.replace("x+dx", "x+1")],
   ["文字列", "'''"+graph+"'''"],
 ])("%s を除外", (_, source) => { expect(detect(source)).toEqual([]); });
+
+it.each([
+  ["cost, u", "(alt, v)"], ["cost, u", "[alt, v]"], ["[cost, u]", "[alt, v]"], ["(cost, u)", "(alt, v)"],
+])("ヒープの要素 %s / %s のリストとタプルを同じ意味として扱う", (popped, pushed) => {
+  expect(detect(graph.replace("cost, u =", popped + " =").replace("(alt, v)", pushed))).toHaveLength(1);
+});
+
+it("タプルの添字は扱い、リストの添字は同じ座標とみなさない", () => {
+  const keyed = (from: string, to: string) => `import heapq
+while pq:
+    c, y, x = heapq.heappop(pq)
+    if c > d[${from}]: continue
+    for dy, dx in directions:
+        ny, nx = y + dy, x + dx
+        alt = c + cost[ny][nx]
+        if alt < d[${to}]:
+            d[${to}] = alt
+            heapq.heappush(pq, (alt, ny, nx))`;
+  expect(detect(keyed("y, x", "ny, nx"))).toHaveLength(1);
+  expect(detect(keyed("(y, x)", "(ny, nx)"))).toHaveLength(1);
+  expect(detect(keyed("[y, x]", "[ny, nx]"))).toEqual([]);
+});

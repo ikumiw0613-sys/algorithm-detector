@@ -157,13 +157,18 @@ export function detectPrefixSum(root: Node): PrefixSum[] {
     if (node.type === "call") {
       if (isAccumulate(node, imports)) {
         let outer = node;
+        let kind = "";
         if (node.parent?.type === "argument_list" && node.parent.parent?.type === "call" &&
-            ["list", "tuple"].includes(field(node.parent.parent, "function").text)) outer = node.parent.parent;
+            ["list", "tuple"].includes(field(node.parent.parent, "function").text)) {
+          outer = node.parent.parent;
+          kind = field(outer, "function").text;
+        }
         const padded = outer.parent;
         if (padded?.type === "binary_operator" && op(padded) === "+" &&
             field(padded, "right").id === outer.id) {
           const head = field(padded, "left");
-          if (head.type === "list" && children(head).length === 1 && children(head)[0].text === "0") {
+          // リストとタプルは連結できないため、[0] + list(...) と (0,) + tuple(...) だけを認める。
+          if (head.type === kind && children(head).length === 1 && children(head)[0].text === "0") {
             outer = padded;
           }
         }
