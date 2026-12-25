@@ -1,9 +1,10 @@
 import type { Node } from "web-tree-sitter";
-import type { DetectionResult } from "../../../core/types.ts";
+import type { DetectionResult, DetectorOutput, DiagnosticResult } from "../../../core/types.ts";
 import { isDequeCall, queueMethod } from "../../../utils/python/queue.ts";
 import { args, children, field, keyNames, names, parts, unwrap } from "../../../utils/python/ast.ts";
 import {
-  cell, guards, incrementsDistance, queueCondition, references, same, type Cell, type Guard,
+  cell, guards, incrementsDistance, queueCondition, referencedVars, references, same,
+  sequenceCoordinates, type Cell, type Guard,
 } from "./expressions.ts";
 
 export type BfsDetection = DetectionResult<"BFS", {
@@ -17,15 +18,27 @@ export type BfsDetection = DetectionResult<"BFS", {
   distance?: number;
 }>;
 
+export type BfsDiagnostic = DiagnosticResult<"BFS", "missing_visit_mark", {
+  deque: number;
+  while: number;
+  popleft: number;
+  neighbors: number;
+  unvisited: number;
+  append: number;
+}>;
+
 interface Loop {
   queue: string;
   created: number;
   line: number;
   excluded: boolean;
   result?: BfsDetection;
+  incomplete?: BfsDiagnostic;
 }
 
 interface Visit extends Guard {
+  slots: number[];
+  origins: string[];
   mark?: number;
   append?: number;
   distance?: number;
@@ -35,7 +48,8 @@ interface Expansion {
   line: number;
   variables: string[];
   adjacent: boolean;
-  // グリッドでは次の座標がどの現在座標から作られたかを記録する。
+  sourceVars: string[];
+  // グリッドや座標列挙では、次の座標がどの現在座標から作られたかを記録する。
   coordinates: Map<string, string>;
   visits: Visit[];
 }
@@ -54,10 +68,41 @@ function branch(state: State): State {
     queues: new Map(state.queues),
     expansion: expansion && {
       ...expansion,
+      sourceVars: [...expansion.sourceVars],
       coordinates: new Map(expansion.coordinates),
-      visits: expansion.visits.map(visit => ({ ...visit })),
+      visits: expansion.visits.map(visit => ({ ...visit, slots: [...visit.slots], origins: [...visit.origins] })),
     },
   };
+}
+
+function resolveSlots(ids: string[], expansion: Expansion, popped: string[]): { slots: number[]; origins: string[] } | undefined {
+  let moved = 0;
+  const origins: string[] = [];
+  for (const id of ids) {
+    const origin = expansion.coordinates.get(id);
+    if (origin) {
+      moved++;
+      origins.push(origin);
+    } else if (popped.includes(id)) {
+      origins.push(id);
+    } else {
+      origins.length = 0;
+      break;
+    }
+  }
+  if (moved > 0 && origins.length === ids.length && new Set(origins).size === origins.length) {
+    const slots = origins.map(origin => popped.indexOf(origin));
+    if (slots.every(slot => slot >= 0)) return { slots, origins };
+    return;
+  }
+  if (!expansion.adjacent || !ids.every(id => expansion.variables.includes(id))) return;
+  if (expansion.sourceVars.length === ids.length) {
+    const slots = expansion.sourceVars.map(origin => popped.indexOf(origin));
+    if (slots.every(slot => slot >= 0)) return { slots, origins: [...expansion.sourceVars] };
+  }
+  if (expansion.sourceVars.length > 0 && ids.length <= popped.length) {
+    return { slots: ids.map((_, i) => i), origins: popped.slice(0, ids.length) };
+  }
 }
 
 function checkVisit(state: State, condition: Node, truth: boolean) {
@@ -71,16 +116,29 @@ function checkVisit(state: State, condition: Node, truth: boolean) {
     if (compared && (popped.variables.includes(compared) || expansion.variables.includes(compared)
         || expansion.coordinates.has(compared))) continue;
     if (ids.length > popped.variables.length) continue;
-    const matches = expansion.adjacent
-      ? ids.every(id => expansion.variables.includes(id))
-      : ids.every((id, i) => expansion.coordinates.get(id) === popped.variables[i]);
-    if (matches) expansion.visits.push(guard);
+    const resolved = resolveSlots(ids, expansion, popped.variables);
+    if (resolved) expansion.visits.push({ ...guard, ...resolved });
   }
 }
 
 function record(state: State, visit: Visit) {
   const { loop, popped, expansion } = state;
-  if (!loop || !popped || !expansion || !visit.mark || !visit.append) return;
+  if (!loop || !popped || !expansion || !visit.append) return;
+  if (!visit.mark) {
+    if (!loop.result && !loop.incomplete) {
+      loop.incomplete = {
+        algorithm: "BFS",
+        kind: "incomplete",
+        reason: "missing_visit_mark",
+        evidence: {
+          deque: loop.created, while: loop.line, popleft: popped.line,
+          neighbors: expansion.line, unvisited: visit.line, append: visit.append,
+        },
+      };
+    }
+    return;
+  }
+  loop.incomplete = undefined;
   if (loop.result && (!visit.distance || loop.result.confidence === "high")) return;
   loop.result = {
     algorithm: "BFS",
@@ -96,10 +154,10 @@ function record(state: State, visit: Visit) {
 function updateCell(state: State, target: Cell, value: Node, line: number) {
   const { expansion, popped } = state;
   if (!expansion || !popped) return;
-  const distance = incrementsDistance(target, value, popped.variables);
   for (const visit of expansion.visits) {
     if (!same(target.indices, visit.indices)) continue;
     if (target.store === visit.store && target.shape !== visit.shape) continue;
+    const distance = incrementsDistance(target, value, visit.origins);
     if (distance) visit.distance = line;
     if (target.store === visit.store) {
       const flag = ["True", "1"].includes(value.text);
@@ -125,7 +183,10 @@ function processCall(state: State, call: Node, line: number) {
     const ids = visit.indices;
     if (receiver === loop.queue && method === "append" &&
         items.length === popped.variables.length &&
-        ids.every((id, i) => items[i]?.type === "identifier" && items[i].text === id)) {
+        ids.every((id, i) => {
+          const item = items[visit.slots[i]];
+          return item?.type === "identifier" && item.text === id;
+        })) {
       visit.append = line;
     }
     if (visit.kind === "set" && receiver === visit.store && method === "add" &&
@@ -176,21 +237,26 @@ function assign(state: State, node: Node, line: number) {
   }
 }
 
-function analyzeIf(node: Node, state: State, results: BfsDetection[]) {
+function analyzeIf(node: Node, state: State, results: BfsDetection[], diagnostics: BfsDiagnostic[]) {
   const condition = field(node, "condition");
   const body = field(node, "consequence");
   const positive = branch(state);
   checkVisit(positive, condition, true);
-  scan(body, positive, results);
+  scan(body, positive, results, diagnostics);
 
   const paths = [positive];
   const alternatives = children(node).filter(n => ["elif_clause", "else_clause"].includes(n.type));
+  let fallback = branch(state);
+  checkVisit(fallback, condition, false);
   for (const alternative of alternatives) {
-    const negative = branch(state);
+    const negative = branch(fallback);
     paths.push(negative);
-    checkVisit(negative, condition, false);
-    if (alternative.type === "elif_clause") analyzeIf(alternative, negative, results);
-    else scan(field(alternative, "body"), negative, results);
+    if (alternative.type === "elif_clause") {
+      analyzeIf(alternative, negative, results, diagnostics);
+      checkVisit(fallback, field(alternative, "condition"), false);
+    } else {
+      scan(field(alternative, "body"), negative, results, diagnostics);
+    }
   }
   // 分岐内の更新は外側に持ち出さない。continue の後だけ否定条件が確定する。
   if (!alternatives.length && children(body).at(-1)?.type === "continue_statement") {
@@ -209,16 +275,16 @@ function analyzeIf(node: Node, state: State, results: BfsDetection[]) {
   }
 }
 
-function scan(block: Node, state: State, results: BfsDetection[]) {
+function scan(block: Node, state: State, results: BfsDetection[], diagnostics: BfsDiagnostic[]) {
   for (const statement of children(block)) {
     const line = statement.startPosition.row + 1;
     switch (statement.type) {
       case "function_definition":
       case "class_definition":
-        scan(field(statement, "body"), { queues: new Map() }, results);
+        scan(field(statement, "body"), { queues: new Map() }, results, diagnostics);
         break;
       case "decorated_definition":
-        scan(statement, { queues: new Map() }, results);
+        scan(statement, { queues: new Map() }, results, diagnostics);
         break;
       case "expression_statement": {
         const expr = children(statement)[0];
@@ -231,8 +297,11 @@ function scan(block: Node, state: State, results: BfsDetection[]) {
         const created = queue && state.queues.get(queue);
         const loop: Loop | undefined = queue && created
           ? { queue, created, line, excluded: false } : undefined;
-        scan(field(statement, "body"), { queues: new Map(state.queues), loop }, results);
-        if (loop?.result && !loop.excluded) results.push(loop.result);
+        scan(field(statement, "body"), { queues: new Map(state.queues), loop }, results, diagnostics);
+        if (loop && !loop.excluded) {
+          if (loop.result) results.push(loop.result);
+          else if (loop.incomplete) diagnostics.push(loop.incomplete);
+        }
         break;
       }
       case "for_statement": {
@@ -246,18 +315,21 @@ function scan(block: Node, state: State, results: BfsDetection[]) {
         const current = nested.popped?.variables;
         if (nested.loop && variables.includes(nested.loop.queue)) nested.loop.excluded = true;
         if (current && !variables.some(id => current.includes(id))) {
+          const iterable = field(statement, "right");
+          const coordinates = sequenceCoordinates(iterable, variables, current);
+          const sourceVars = referencedVars(iterable, current);
           nested.expansion = {
-            line, variables, coordinates: new Map(), visits: [],
-            adjacent: references(field(statement, "right"), current),
+            line, variables, coordinates, sourceVars, visits: [],
+            adjacent: coordinates.size > 0 || sourceVars.length > 0,
           };
         } else {
           nested.expansion = undefined;
         }
-        scan(field(statement, "body"), nested, results);
+        scan(field(statement, "body"), nested, results, diagnostics);
         break;
       }
       case "if_statement":
-        analyzeIf(statement, state, results);
+        analyzeIf(statement, state, results, diagnostics);
         break;
       case "continue_statement":
       case "break_statement":
@@ -267,9 +339,21 @@ function scan(block: Node, state: State, results: BfsDetection[]) {
   }
 }
 
+/** 1回の走査で BFS の検出結果と不完全候補の診断情報を返す。 */
+export function analyzeBfs(root: Node): DetectorOutput<BfsDetection> {
+  const detections: BfsDetection[] = [];
+  const diagnostics: BfsDiagnostic[] = [];
+  scan(root, { queues: new Map() }, detections, diagnostics);
+  detections.sort((a, b) => a.evidence.while - b.evidence.while);
+  diagnostics.sort((a, b) => a.evidence.while - b.evidence.while);
+  return { detections, diagnostics };
+}
+
 /** inspectPython の同期コールバック。構文木の参照は結果に含めない。 */
 export function detectBfs(root: Node): BfsDetection[] {
-  const results: BfsDetection[] = [];
-  scan(root, { queues: new Map() }, results);
-  return results.sort((a, b) => a.evidence.while - b.evidence.while);
+  return analyzeBfs(root).detections;
+}
+
+export function diagnoseBfs(root: Node): BfsDiagnostic[] {
+  return analyzeBfs(root).diagnostics as BfsDiagnostic[];
 }

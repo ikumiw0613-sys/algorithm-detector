@@ -253,3 +253,226 @@ while work:
     expect(detect(keyed(test, mark))).toEqual([]);
   });
 });
+
+describe("条件式・式中の再帰、別名、隣接行列、状態空間探索", () => {
+  it.each([
+    ["if dfs(v, y):", `def trace(cur, goal):
+    seen[cur] = True
+    if cur == goal:
+        return True
+    for nxt in tree[cur]:
+        if not seen[nxt]:
+            if trace(nxt, goal):
+                path.append(nxt)
+                return True
+    return False`],
+    ["if not dfs(v):", `def check(node):
+    used[node] = True
+    for child in adj[node]:
+        if not used[child]:
+            if not check(child):
+                return False
+    return True`],
+    ["if condition and dfs(v):", `def search(u, target):
+    visited[u] = True
+    for w in graph[u]:
+        if not visited[w] and search(w, target):
+            return True
+    return False`],
+    ["if dfs(v) or condition:", `def reach(u, goal):
+    seen[u] = True
+    for w in graph[u]:
+        if not seen[w]:
+            if reach(w, goal) or found:
+                return True
+    return False`],
+    ["elif 条件内の再帰", `def step(u, goal):
+    seen[u] = True
+    for w in graph[u]:
+        if w == blocked:
+            continue
+        elif not seen[w] and step(w, goal):
+            return True
+    return False`],
+    ["ans = max(ans, dfs(v))", `def height(u, prev):
+    best = 0
+    for w in tree[u]:
+        if w != prev:
+            best = max(best, height(w, u) + 1)
+    return best`],
+    ["return dfs(v) + 1", `def first_depth(u, prev):
+    for w in tree[u]:
+        if w != prev:
+            return first_depth(w, u) + 1
+    return 0`],
+    ["total += dfs(v) + weight", `def subtree_weight(u, prev):
+    total = 0
+    for w, cost in tree[u]:
+        if w == prev:
+            continue
+        total += subtree_weight(w, u) + cost
+    return total`],
+    ["隣接リストの別名追跡", `def explore(node):
+    neighbors = graph[node]
+    for nxt in neighbors:
+        if nxt not in visited:
+            visited.add(nxt)
+            explore(nxt)`],
+    ["別名の反転と多段エイリアス", `def walk(v):
+    xs = adj[v]
+    ys = xs
+    for u in reversed(ys):
+        if u not in done:
+            done.add(u)
+            walk(u)`],
+    ["隣接行列の辺存在と訪問復元", `def longest(node, acc):
+    marked[node] = True
+    for nxt in range(n):
+        if not marked[nxt] and mat[node][nxt]:
+            longest(nxt, acc + mat[node][nxt])
+    marked[node] = False`],
+    ["重み付き隣接行列 (> 0)", `def tour(u, total):
+    seen[u] = True
+    for v in range(n):
+        if mat[u][v] > 0 and not seen[v]:
+            tour(v, total + mat[u][v])
+    seen[u] = False`],
+    ["重み付き隣接行列 (!= INF / continue)", `def scan_matrix(u):
+    seen[u] = True
+    for v in range(n):
+        if cost[u][v] == INF or seen[v]:
+            continue
+        scan_matrix(v)`],
+    ["隣接行列の親頂点除外（引数順入替）", `def tree_mat(prev, u):
+    for v in range(n):
+        if v != prev and mat[u][v] == 1:
+            tree_mat(u, v)`],
+    ["暗黙グラフ・set 訪問管理付き状態遷移", `def gen(token):
+    if int(token) in seen:
+        return
+    seen.add(int(token))
+    if token[-1] == "0":
+        return
+    for d in range(int(token[-1]) - 1, -1, -1):
+        nxt = token + str(d)
+        gen(nxt)`],
+  ])("%s を high として検出する", (_, source) => {
+    expect(detect(source).map(d => d.confidence)).toEqual(["high"]);
+  });
+
+  it.each([
+    ["単調条件付き隣接リストでの式内再帰", `def best_path(node, bound):
+    best = 0
+    for nxt, weight in graph[node]:
+        if nxt > bound:
+            cand = best_path(nxt, weight) + weight
+            if cand > best:
+                best = cand
+    return best`],
+    ["単調重み増加の隣接リスト再帰", `def inc_path(u, prev_w):
+    best = 0
+    for v, w in edges[u]:
+        if w <= prev_w:
+            continue
+        best = max(best, inc_path(v, w) + w)
+    return best`],
+    ["状態空間の再帰列挙（ループ内で収集）", `def build(prefix):
+    if len(prefix) > 6:
+        return
+    for idx in range(len(choices)):
+        nxt = prefix + str(choices[idx])
+        results.append(int(nxt))
+        build(nxt)`],
+    ["状態空間の再帰列挙（基底条件で収集・直接式渡し）", `def enumerate_words(cur):
+    if len(cur) == limit:
+        out.append(cur)
+        return
+    for ch in alphabet:
+        enumerate_words(cur + ch)`],
+  ])("%s を medium として検出する", (_, source) => {
+    expect(detect(source).map(d => d.confidence)).toEqual(["medium"]);
+  });
+
+  it.each([
+    ["ユークリッドの互除法", `def gcd(a, b):
+    if b == 0:
+        return a
+    return gcd(b, a % b)`],
+    ["マージソート（分割統治）", `def mergesort(xs):
+    if len(xs) <= 1:
+        return xs
+    mid = len(xs) // 2
+    left = mergesort(xs[:mid])
+    right = mergesort(xs[mid:])
+    return merge(left, right)`],
+    ["クイックソート（分割統治）", `def qsort(xs):
+    if len(xs) <= 1:
+        return xs
+    p = xs[0]
+    return qsort([x for x in xs[1:] if x < p]) + [p] + qsort([x for x in xs[1:] if x >= p])`],
+    ["探索を伴わない数値漸化式ループ", `def ways(n):
+    if n <= 0:
+        return 1
+    total = 0
+    for step in range(1, n + 1):
+        total += ways(n - step)
+    return total`],
+    ["収集も訪問管理もない状態遷移再帰", `def shrink(s):
+    if len(s) > 5:
+        return
+    for ch in chars:
+        shrink(s + ch)`],
+    ["別名変数の再代入で追跡を解除する", `def explore(node):
+    neighbors = graph[node]
+    neighbors = other
+    for nxt in neighbors:
+        if nxt not in visited:
+            visited.add(nxt)
+            explore(nxt)`],
+    ["分岐内での別名上書きは合流後に追跡しない", `def explore(node):
+    neighbors = graph[node]
+    if reset:
+        neighbors = other
+    for nxt in neighbors:
+        if nxt not in visited:
+            visited.add(nxt)
+            explore(nxt)`],
+    ["別名元グラフの上書きで追跡を解除する", `def explore(node):
+    neighbors = graph[node]
+    graph = fallback
+    for nxt in neighbors:
+        if nxt not in visited:
+            visited.add(nxt)
+            explore(nxt)`],
+    ["別スコープの別名を引き継がない", `def outer(v):
+    neighbors = graph[v]
+    def inner(u):
+        for nxt in neighbors:
+            if nxt not in seen:
+                seen.add(nxt)
+                inner(nxt)`],
+    ["隣接行列に訪問管理も親除外もない", `def walk(u):
+    for v in range(n):
+        if mat[u][v]:
+            walk(v)`],
+    ["隣接行列と同じ配列を訪問管理とみなさない", `def walk(u):
+    used[u] = True
+    for v in range(n):
+        if not used[v] and used[u][v]:
+            walk(v)`],
+    ["単調条件で引数に遷移値を渡さない", `def walk(u, limit):
+    for v in graph[u]:
+        if v > limit:
+            walk(v, limit)`],
+    ["条件付きの根付き木探索で短絡 and に根拠がない", `def walk(u):
+    for w in tree[u]:
+        if allowed and walk(w):
+            return True`],
+    ["未完成の引数なし再帰スタブ", `def dfs(val, n):
+    if n == N:
+        return 0
+    dfs()`],
+  ])("誤検出しない: %s", (_, source) => {
+    expect(detect(source)).toEqual([]);
+  });
+});

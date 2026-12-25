@@ -99,3 +99,96 @@ it("二次元の添字はタプルを扱い、リストは同じ要素とみな�
   expect(detect(table((y, x) => `(${y}, ${x})`))).toHaveLength(1);
   expect(detect(table((y, x) => `[${y}, ${x}]`))).toEqual([]);
 });
+
+it.each([
+  ["A.append(B[i] + s) の直後に s += B[i]", `out = []
+acc = 0
+for idx in range(n):
+    out.append(vals[idx] + acc)
+    acc += vals[idx]`, "medium"],
+  ["A.append(s + B[i]) の直後に s += B[i]", `out = []
+acc = 0
+for idx in range(n):
+    out.append(acc + vals[idx])
+    acc += vals[idx]`, "medium"],
+  ["A.append(s + B[i]) の直後に s = s + B[i]", `out = []
+acc = 0
+for idx in range(n):
+    out.append(acc + vals[ idx ])
+    acc = acc + vals[idx]`, "medium"],
+  ["複数文の区間和 (if l >= 1: total -= A[l-1])", `pref = []
+running = 0
+for i in range(n):
+    pref.append(arr[i] + running)
+    running += arr[i]
+for i in range(1, n - m + 1):
+    total = pref[i + m - 2]
+    if i >= 2:
+        total -= pref[i - 2]`, "high"],
+  ["複数文の区間和 (total = total - A[l-1])", `pref = [0]
+for x in arr:
+    pref.append(pref[-1] + x)
+seg = pref[r]
+if l > 0:
+    seg = seg - pref[l - 1]`, "high"],
+  ["条件なしの2文区間和", `pref = [0]
+for x in arr:
+    pref.append(pref[-1] + x)
+seg = pref[r]
+seg -= pref[l]`, "high"],
+])("実コード由来の記法バリエーション: %s", (_, source, confidence) => {
+  expect(detect(source).map(r => r.confidence)).toEqual([confidence]);
+});
+
+it.each([
+  ["無関係な入力項を累積変数へ加算", `out = []
+acc = 0
+for i in range(n):
+    out.append(a[i] + acc)
+    acc += b[i]`],
+  ["定数を加算する無関係な更新", `out = []
+acc = 0
+for i in range(n):
+    out.append(a[i] + acc)
+    acc += 1`],
+  ["append と加算の間で累積変数をリセット", `out = []
+acc = 0
+for i in range(n):
+    out.append(a[i] + acc)
+    acc = 0
+    acc += a[i]`],
+])("append と後続加算の誤検出を除外: %s", (_, source) => {
+  expect(detect(source)).toEqual([]);
+});
+
+it.each([
+  ["途中で total を再代入", `${one}
+total = s[r]
+total = 0
+if l >= 1:
+    total -= s[l - 1]`],
+  ["別配列を減算", `${one}
+total = s[r]
+if l >= 1:
+    total -= other[l - 1]`],
+  ["同一添字を減算", `${one}
+total = s[r]
+if l >= 1:
+    total -= s[r]`],
+  ["累積和配列を再代入後に減算", `${one}
+total = s[r]
+s = []
+if l >= 1:
+    total -= s[l - 1]`],
+  ["別スコープの減算", `${one}
+total = s[r]
+def inner():
+    total -= s[l - 1]`],
+  ["独立した別 if 分岐での代入と減算", `${one}
+if cond1:
+    total = s[r]
+if cond2:
+    total -= s[l - 1]`],
+])("複数文区間和として誤って high に昇格しない: %s", (_, source) => {
+  expect(detect(source).map(r => r.confidence)).toEqual(["medium"]);
+});

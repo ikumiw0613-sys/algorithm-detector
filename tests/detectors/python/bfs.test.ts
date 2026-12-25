@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Parser } from "web-tree-sitter";
 import { loadLocalParser } from "../../../examples/setup.ts";
 import { inspectPython } from "../../../src/parsers/python.ts";
-import { detectBfs } from "../../../src/detectors/python/bfs/index.ts";
+import { detectBfs, diagnoseBfs } from "../../../src/detectors/python/bfs/index.ts";
 
 let parser: Parser;
 beforeAll(async () => { parser = await loadLocalParser(); });
@@ -10,6 +10,10 @@ afterAll(() => parser?.delete());
 
 function detect(source: string) {
   return inspectPython(parser, source, detectBfs);
+}
+
+function diagnose(source: string) {
+  return inspectPython(parser, source, diagnoseBfs);
 }
 
 function indent(source: string) {
@@ -231,5 +235,132 @@ while q:
     ["(ny, nx) not in seen", "seen.add([ny, nx])"],
   ])("リストをキーにした %s / %s は訪問管理とみなさない", (test, mark) => {
     expect(detect(keyed(test, mark))).toEqual([]);
+  });
+});
+
+describe("状態を含むキュー・8方向グリッド・不完全 BFS 診断", () => {
+  it.each([
+    ["末尾に距離 (nr, nc, d + 1)", `q = deque([(0, 0, 0)])
+while q:
+    r, c, d = q.popleft()
+    for dr, dc in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+        nr, nc = r + dr, c + dc
+        if 0 <= nr < h and 0 <= nc < w and not visited[nr][nc]:
+            visited[nr][nc] = True
+            q.append((nr, nc, d + 1))`, "medium"],
+    ["先頭に距離 (d + 1, nr, nc)", `q = deque([(0, 0, 0)])
+while q:
+    d, r, c = q.popleft()
+    for dr, dc in dirs:
+        nr, nc = r + dr, c + dc
+        if 0 <= nr < h and 0 <= nc < w and not visited[nr][nc]:
+            visited[nr][nc] = True
+            q.append((d + 1, nr, nc))`, "medium"],
+    ["先頭に距離かつ距離配列も更新 (high)", `q = deque([(0, 0, 0)])
+while q:
+    d, r, c = q.popleft()
+    for dr, dc in dirs:
+        nr, nc = r + dr, c + dc
+        if 0 <= nr < h and 0 <= nc < w and dist[nr][nc] == -1:
+            dist[nr][nc] = dist[r][c] + 1
+            q.append((d + 1, nr, nc))`, "high"],
+    ["リストで状態同梱 [nr, nc, d + 1]", `q = deque([[0, 0, 0]])
+while q:
+    r, c, d = q.popleft()
+    for nr, nc in [[r+1, c], [r-1, c], [r, c+1], [r, c-1]]:
+        if 0 <= nr < h and 0 <= nc < w and not visited[nr][nc]:
+            visited[nr][nc] = True
+            q.append([nr, nc, d + 1])`, "medium"],
+    ["末尾に状態 (nr, nc, state) と3次元訪問配列", `q = deque([(0, 0, 0)])
+while q:
+    r, c, state = q.popleft()
+    for dr, dc in dirs:
+        nr, nc = r + dr, c + dc
+        if 0 <= nr < h and 0 <= nc < w and not visited[nr][nc][state]:
+            visited[nr][nc][state] = True
+            q.append((nr, nc, state))`, "medium"],
+    ["先頭に状態 (state, nr, nc) と3次元訪問配列", `q = deque([(0, 0, 0)])
+while q:
+    state, r, c = q.popleft()
+    for dr, dc in dirs:
+        nr, nc = r + dr, c + dc
+        if 0 <= nr < h and 0 <= nc < w and not visited[state][nr][nc]:
+            visited[state][nr][nc] = True
+            q.append((state, nr, nc))`, "medium"],
+    ["8方向グリッド（list・tuple 混在）", `q = deque([(0, 0, 0)])
+while q:
+    d, r, c = q.popleft()
+    for nr, nc in [(r+1, c), [r-1, c], (r, c+1), [r, c-1], (r+1, c+1), [r+1, c-1], (r-1, c+1), [r-1, c-1]]:
+        if 0 <= nr < n and 0 <= nc < n and not seen[nr][nc]:
+            seen[nr][nc] = True
+            q.append((d + 1, nr, nc))`, "medium"],
+    ["グラフ BFS で距離が先頭 (d + 1, w)", `q = deque([(0, start)])
+while q:
+    d, v = q.popleft()
+    for w in adj[v]:
+        if not seen[w]:
+            seen[w] = True
+            q.append((d + 1, w))`, "medium"],
+  ])("%s を検出する", (_, source, confidence) => {
+    expect(detect(source).map(r => r.confidence)).toEqual([confidence]);
+    expect(diagnose(source)).toEqual([]);
+  });
+
+  it.each([
+    ["状態付きで座標順が逆転 (d + 1, nc, nr)", `q = deque([(0, 0, 0)])
+while q:
+    d, r, c = q.popleft()
+    for dr, dc in dirs:
+        nr, nc = r + dr, c + dc
+        if not visited[nr][nc]:
+            visited[nr][nc] = True
+            q.append((d + 1, nc, nr))`],
+    ["状態付きで座標スロットに距離を入れる", `q = deque([(0, 0, 0)])
+while q:
+    d, r, c = q.popleft()
+    for dr, dc in dirs:
+        nr, nc = r + dr, c + dc
+        if not visited[nr][nc]:
+            visited[nr][nc] = True
+            q.append((nr, nc, d + 1))`],
+    ["現在地のみを訪問配列と投入に使う", `q = deque([(0, 0, 0)])
+while q:
+    state, r, c = q.popleft()
+    for dr, dc in dirs:
+        nr, nc = r + dr, c + dc
+        if not visited[state][r][c]:
+            visited[state][r][c] = True
+            q.append((state, r, c))`],
+  ])("スロット不一致は除外: %s", (_, source) => {
+    expect(detect(source)).toEqual([]);
+    expect(diagnose(source)).toEqual([]);
+  });
+
+  it("訪問済み更新が欠落したグリッド BFS は通常検出せず診断情報のみ返す", () => {
+    const incompleteGrid = `q = deque()
+q.append([sr, sc, 2, 0])
+visited = [[False] * n for _ in range(n)]
+while q:
+    r, c, rem, steps = q.popleft()
+    for nr, nc in [[r+1, c], [r-1, c], [r, c+1], [r, c-1], [r+1, c+1], [r+1, c-1], [r-1, c+1], [r-1, c-1]]:
+        if 0 <= nr < n and 0 <= nc < n:
+            if not visited[nr][nc]:
+                if board[nr][nc] == "#":
+                    q.append([nr, nc, rem, steps + 1])
+                elif rem > 0:
+                    q.append([nr, nc, rem - 1, steps + 1])`;
+    expect(detect(incompleteGrid)).toEqual([]);
+    expect(diagnose(incompleteGrid)).toEqual([{
+      algorithm: "BFS",
+      kind: "incomplete",
+      reason: "missing_visit_mark",
+      evidence: { deque: 1, while: 4, popleft: 5, neighbors: 6, unvisited: 8, append: 10 },
+    }]);
+  });
+
+  it("非 BFS や 01-BFS は診断情報にも出さない", () => {
+    expect(diagnose("q = deque(jobs)\nwhile q:\n    handle(q.popleft())")).toEqual([]);
+    expect(diagnose(graph("if not used[w]:\n    q.append(w)\n    q.appendleft(w)"))).toEqual([]);
+    expect(diagnose("from collections import deque\ndef bfs(r, c):\n    return r + c")).toEqual([]);
   });
 });

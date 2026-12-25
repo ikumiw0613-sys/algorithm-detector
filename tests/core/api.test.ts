@@ -132,6 +132,35 @@ it("正常時も構文エラー時も提出内容をログやエラーに含め�
   for (const log of logs) expect(log).not.toHaveBeenCalled();
 });
 
+it("不完全な BFS は通常の detections に入れず diagnostics に分離して返す", () => {
+  const source = `private_q = deque([start])
+while private_q:
+    v = private_q.popleft()
+    for w in adj[v]:
+        if not seen[w]:
+            private_q.append(w)
+def walk(node, prev):
+    for child in tree[node]:
+        if child != prev:
+            walk(child, node)`;
+  const full = analyzer.analyze({ ...request, source });
+  expect(full.detections.map(d => d.algorithmId)).toEqual(["dfs"]);
+  expect(full.diagnostics).toEqual([{
+    algorithmId: "bfs",
+    algorithm: "BFS",
+    kind: "incomplete",
+    reason: "missing_visit_mark",
+    evidence: { deque: 1, while: 2, popleft: 3, neighbors: 4, unvisited: 5, append: 6 },
+  }]);
+  expect(JSON.stringify(full)).not.toContain("private_q");
+  expect(analyzer.analyze({ ...request, source, detectors: ["dfs"] }).diagnostics).toBeUndefined();
+  expect(analyzer.analyze({ ...request, source, detectors: ["bfs"] })).toEqual({
+    language: "python",
+    detections: [],
+    diagnostics: full.diagnostics,
+  });
+});
+
 function getError(run: () => unknown) {
   try {
     run();

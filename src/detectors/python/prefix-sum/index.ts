@@ -1,6 +1,6 @@
 import type { Node } from "web-tree-sitter";
 import type { DetectionResult, Detector } from "../../../core/types.ts";
-import { args, children, field, names, unwrap } from "../../../utils/python/ast.ts";
+import { args, children, field, names, sameExpression, unwrap } from "../../../utils/python/ast.ts";
 import { queueMethod } from "../../../utils/python/queue.ts";
 import { assignment, id, importedCall, line, op, scanPython, type Imports } from "../../../utils/python/scan.ts";
 import { cell, path, type Cell } from "../../../utils/python/subscript.ts";
@@ -107,18 +107,49 @@ function isAccumulate(node: Node, imports: Imports) {
   });
 }
 
+function addsSameTerm(stmt: Node, running: string, input: Node): boolean {
+  if (stmt.type === "augmented_assignment") {
+    return id(field(stmt, "left")) === running && op(stmt) === "+=" &&
+      sameExpression(field(stmt, "right"), input);
+  }
+  const pair = assignment(stmt);
+  if (!pair || id(pair.left) !== running) return false;
+  const parts = terms(pair.right);
+  return parts.length === 2 && parts.every(t => t.sign === 1) && parts.some((t, i) =>
+    id(t.value) === running && sameExpression(parts[1 - i].value, input));
+}
+
 function appendSource(node: Node, store: string, variables: string[]) {
   const values = args(node);
   if (values.length !== 1) return false;
+  const statement = node.parent;
   const pair = terms(values[0]);
   if (pair.length === 2 && pair.every(t => t.sign === 1)) {
-    return pair.some(({ value }, i) => {
+    const fromPrev = pair.some(({ value }, i) => {
       const prev = cell(value);
       return prev?.store === store && prev.indices[0].text === "-1" && sourceValue(pair[1-i].value, variables);
     });
+    if (fromPrev) return true;
+    // A.append(B[i] + s) / A.append(s + B[i]) の直後に s += B[i] で同じ入力項を加算する形。
+    if (statement?.type !== "expression_statement") return false;
+    return pair.some(({ value }, i) => {
+      const running = id(value);
+      const input = pair[1 - i].value;
+      if (!running || running === store || variables.includes(running) || !sourceValue(input, variables)) {
+        return false;
+      }
+      for (let next = statement.nextNamedSibling; next; next = next.nextNamedSibling) {
+        if (next.type === "comment") continue;
+        if (next.type !== "expression_statement") break;
+        const stmt = children(next)[0];
+        if (!["assignment", "augmented_assignment"].includes(stmt.type)) continue;
+        if (id(field(stmt, "left")) !== running) continue;
+        return addsSameTerm(stmt, running, input);
+      }
+      return false;
+    });
   }
   // running += x の後で各時点の値を保存する場合だけ、単純合計と区別できる。
-  const statement = node.parent;
   if (!id(values[0]) || statement?.type !== "expression_statement") return false;
   for (let prev = statement.previousNamedSibling; prev; prev = prev.previousNamedSibling) {
     if (prev.type === "comment") continue;
@@ -126,7 +157,27 @@ function appendSource(node: Node, store: string, variables: string[]) {
     const stmt = children(prev)[0];
     if (!["assignment", "augmented_assignment"].includes(stmt.type)) continue;
     if (id(field(stmt, "left")) !== id(values[0])) continue;
-    return op(stmt) === "+=" && sourceValue(field(stmt, "right"), variables);
+    if (stmt.type === "augmented_assignment") {
+      return op(stmt) === "+=" && sourceValue(field(stmt, "right"), variables);
+    }
+    const assign = assignment(stmt);
+    if (!assign) return false;
+    const parts = terms(assign.right);
+    return parts.length === 2 && parts.every(t => t.sign === 1) && parts.some((t, i) =>
+      id(t.value) === id(values[0]) && sourceValue(parts[1 - i].value, variables));
+  }
+  return false;
+}
+
+function enclosingBlock(node: Node): Node | undefined {
+  for (let p = node.parent; p; p = p.parent) {
+    if (p.type === "block" || p.type === "module") return p;
+  }
+}
+
+function isWithinBlock(node: Node, block: Node): boolean {
+  for (let p = node.parent; p; p = p.parent) {
+    if (p.id === block.id) return true;
   }
   return false;
 }
@@ -135,23 +186,29 @@ export function detectPrefixSum(root: Node): PrefixSum[] {
   const results: PrefixSum[] = [];
   const stores = new Map<number, Map<string, PrefixSum>>();
   const partial = new Map<string, { axis: string; loop: number; update: number }>();
+  const pendingQueries = new Map<number, Map<string, { store: string; index: Node; block: Node }>>();
   scanPython(root, (node, scope, imports) => {
     if (!["assignment", "augmented_assignment", "call", "binary_operator"].includes(node.type)) return;
     const active = stores.get(scope.id) ?? new Map<string, PrefixSum>();
     stores.set(scope.id, active);
+    const pending = pendingQueries.get(scope.id) ?? new Map<string, { store: string; index: Node; block: Node }>();
+    pendingQueries.set(scope.id, pending);
     function add(store: string, result: PrefixSum) {
       results.push(result);
       if (store) active.set(store, result);
+    }
+    function recordQuery(store: string, at: number) {
+      const found = active.get(store);
+      if (found && !found.evidence.query) {
+        found.evidence.query = at;
+        found.confidence = "high";
+      }
     }
 
     if (node.type === "binary_operator") {
       if (!active.size || !["+", "-"].includes(op(node))) return;
       const store = queryStore(node);
-      const found = store && active.get(store);
-      if (found && !found.evidence.query) {
-        found.evidence.query = line(node);
-        found.confidence = "high";
-      }
+      if (store) recordQuery(store, line(node));
       return;
     }
     if (node.type === "call") {
@@ -188,14 +245,52 @@ export function detectPrefixSum(root: Node): PrefixSum[] {
 
     const pair = assignment(node);
     const inplace = node.type === "augmented_assignment" && op(node) === "+=";
-    if (!pair && !inplace) return;
     const left = field(node, "left");
     const target = cell(left);
     if (!target) {
-      active.delete(path(left));
-      partial.delete(scope.id + ":" + path(left));
+      const name = path(left);
+      if (pair) {
+        // total = A[r] の後で total = total - A[l - 1] とする複数文の区間和を認識する。
+        const existing = name ? pending.get(name) : undefined;
+        if (existing && isWithinBlock(node, existing.block)) {
+          const parts = terms(pair.right);
+          if (parts.length === 2 && parts[0].sign === 1 && parts[1].sign === -1 && id(parts[0].value) === name) {
+            const sub = cell(parts[1].value);
+            if (sub && sub.store === existing.store && sub.indices.length === 1 &&
+                !sameExpression(existing.index, sub.indices[0])) {
+              recordQuery(existing.store, line(node));
+            }
+          }
+        }
+        if (name) {
+          active.delete(name);
+          partial.delete(scope.id + ":" + name);
+          for (const [varName, entry] of pending) {
+            if (entry.store === name) pending.delete(varName);
+          }
+          const ref = cell(pair.right);
+          const block = enclosingBlock(node);
+          if (ref && block && ref.indices.length === 1 && active.has(ref.store)) {
+            pending.set(name, { store: ref.store, index: ref.indices[0], block });
+          } else {
+            pending.delete(name);
+          }
+        }
+      } else if (node.type === "augmented_assignment" && name) {
+        // total = A[r]; if l >= 1: total -= A[l - 1] の形を認識する。
+        const existing = pending.get(name);
+        if (existing && isWithinBlock(node, existing.block) && op(node) === "-=") {
+          const sub = cell(field(node, "right"));
+          if (sub && sub.store === existing.store && sub.indices.length === 1 &&
+              !sameExpression(existing.index, sub.indices[0])) {
+            recordQuery(existing.store, line(node));
+          }
+        }
+        pending.delete(name);
+      }
       return;
     }
+    if (!pair && !inplace) return;
     const { variables, loop } = loops(node);
     if (!loop) return;
     const kind = recurrence(target, field(node, "right"), variables, inplace);

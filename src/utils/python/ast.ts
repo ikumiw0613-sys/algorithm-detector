@@ -44,3 +44,19 @@ export function keyNames(node: Node): string[] {
 export function args(call: Node): Node[] {
   return children(field(call, "arguments"));
 }
+
+// 括弧や空白の差を無視して 2 つの式が構文上同じ形かを比較する。
+export function sameExpression(a: Node, b: Node): boolean {
+  a = unwrap(a);
+  b = unwrap(b);
+  if (a.type !== b.type) return false;
+  if (a.childCount === 0 && b.childCount === 0) return a.text === b.text;
+  const left = children(a);
+  const right = children(b);
+  if (left.length !== right.length) return false;
+  if (left.length === 0) return a.text === b.text;
+  const aOp = a.childForFieldName("operator")?.type ?? a.childForFieldName("operators")?.type ?? "";
+  const bOp = b.childForFieldName("operator")?.type ?? b.childForFieldName("operators")?.type ?? "";
+  if (aOp !== bOp) return false;
+  return left.every((node, i) => sameExpression(node, right[i]));
+}

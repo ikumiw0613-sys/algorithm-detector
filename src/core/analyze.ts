@@ -2,7 +2,9 @@ import type { Node, Parser } from "web-tree-sitter";
 import { createPythonParser, inspectPython } from "../parsers/python.ts";
 import { AnalysisError } from "./errors.ts";
 import { registry, type Registry, type RegisteredDetection } from "./registry.ts";
-import type { AnalysisResult, Analyzer, DetectionResult, Detector } from "./types.ts";
+import type {
+  AnalysisDiagnostic, AnalysisResult, Analyzer, DetectionResult, Detector,
+} from "./types.ts";
 
 export interface AnalyzerOptions {
   pythonGrammar: Uint8Array;
@@ -14,16 +16,27 @@ export async function createAnalyzer(options: AnalyzerOptions): Promise<Analyzer
   return createPythonAnalyzer(parser, registry);
 }
 
+function validEvidence(raw: Record<string, number>) {
+  const evidence = Object.fromEntries(Object.entries(raw));
+  if (Object.values(evidence).some(line => !Number.isSafeInteger(line) || line < 1)) {
+    throw new AnalysisError("DETECTOR_FAILED");
+  }
+  return evidence;
+}
+
 function runDetectors<R extends DetectionResult>(root: Node, detectors: Detector<R>[]) {
   const detections: AnalysisResult<R>["detections"] = [];
+  const diagnostics: AnalysisDiagnostic[] = [];
   try {
     for (const detector of detectors) {
-      for (const result of detector.detect(root)) {
+      const output = detector.analyze
+        ? detector.analyze(root)
+        : { detections: detector.detect(root) };
+      for (const result of output.detections) {
         const { confidence } = result;
-        const evidence = Object.fromEntries(Object.entries(result.evidence));
+        const evidence = validEvidence(result.evidence);
         if (result.algorithm !== detector.displayName ||
-            (confidence !== "high" && confidence !== "medium") ||
-            Object.values(evidence).some(line => !Number.isSafeInteger(line) || line < 1)) {
+            (confidence !== "high" && confidence !== "medium")) {
           throw new AnalysisError("DETECTOR_FAILED");
         }
         // 検出器の余分なプロパティを転送しない。固有の根拠のキーはコピー前と同じ。
@@ -34,8 +47,23 @@ function runDetectors<R extends DetectionResult>(root: Node, detectors: Detector
           evidence,
         } as R & { algorithmId: string });
       }
+      for (const diagnostic of output.diagnostics ?? []) {
+        const evidence = validEvidence(diagnostic.evidence);
+        if (diagnostic.algorithm !== detector.displayName ||
+            diagnostic.kind !== "incomplete" ||
+            !/^[a-z][a-z0-9_]*$/.test(diagnostic.reason)) {
+          throw new AnalysisError("DETECTOR_FAILED");
+        }
+        diagnostics.push({
+          algorithmId: detector.id,
+          algorithm: detector.displayName,
+          kind: diagnostic.kind,
+          reason: diagnostic.reason,
+          evidence,
+        });
+      }
     }
-    return detections;
+    return { detections, diagnostics };
   } catch {
     // 一部の検出器だけ成功した場合も、部分的な結果を正常値として返さない。
     throw new AnalysisError("DETECTOR_FAILED");
@@ -59,10 +87,10 @@ export function createPythonAnalyzer<R extends DetectionResult>(
 
       busy = true;
       try {
-        return {
-          language,
-          detections: inspectPython(parser, source, root => runDetectors(root, selected)),
-        };
+        const { detections, diagnostics } = inspectPython(parser, source, root => runDetectors(root, selected));
+        return diagnostics.length
+          ? { language, detections, diagnostics }
+          : { language, detections };
       } finally {
         busy = false;
       }

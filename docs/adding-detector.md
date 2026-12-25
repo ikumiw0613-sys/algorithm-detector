@@ -48,8 +48,8 @@ export const exampleDetector = {
 ## 2. 既存の解析部品を使う
 
 - [ast.ts](../src/utils/python/ast.ts) の `children` はコメントを除いた名前付きの子を返します。`field` は必須フィールド用です。省略可能な項目には `node.childForFieldName(...)` を使います。
-- 同ファイルの `unwrap` は括弧を外し、`parts` はタプルなどの要素を返します。`names` は識別子の一覧、`args` は call の引数を取得します。
-- [scan.ts](../src/utils/python/scan.ts) の `scanPython` は出現順にノードとスコープ、import の対応表を渡します。`importedCall` は表を参照して呼び出し元の完全名を返します。対応表は走査中に変わるため、その場で解決してください。
+- 同ファイルの `unwrap` は括弧を外し、`parts` はタプルなどの要素を返します。`names` は識別子の一覧、`args` は call の引数を取得します。`sameExpression` は括弧や空白の差を無視して 2 つの式が構文上同じ形かを比較します。
+- [scan.ts](../src/utils/python/scan.ts) の `scanPython` は出現順にノードとスコープ、import の対応表を渡します。`importedCall` は表を参照して呼び出し元の完全名を返します。対応表は走査中に変わるため、その場で解決してください。`within` と `callsWithin` はネストした関数・クラス・lambda・文字列を除外して部分木や関数呼び出しを走査します。
 - [subscript.ts](../src/utils/python/subscript.ts) の `cell` で、配列の参照先と 1〜2 次元の添字ノードを取り出せます。
 - [queue.ts](../src/utils/python/queue.ts) の `isDequeCall` と `queueMethod` で deque の生成や呼び出し元を確認できます。`extractQueueVariables` はファイル全体の名前を集めるため、単独では同一スコープや処理順序を保証しません。
 - スコープや分岐の扱いは [BFS の scan](../src/detectors/python/bfs/detect.ts) を参照してください。BFS の訪問判定や距離更新は固有のルールです。別の検出器の結果を前提にしません。
@@ -62,6 +62,7 @@ export const exampleDetector = {
 4. 走査中に必要な情報を記録し、候補ごとに root を全探索する実装は避けます。検出器間の走査統合は実測で必要性を確認してから検討します。
 5. 未検出は `[]`、複数箇所はソース順の配列です。内部エラーを空配列に変換しません。公開 API は内部例外を `DETECTOR_FAILED` に変換し、Tree を解放します。
 6. `medium` は基本条件、`high` は追加の根拠を確認した場合とし、具体的な境界を検出器ごとに明文化します。確率として扱いません。
+7. 不完全な候補を通常の `detections` と分離して返したい場合は、既存の `detect(root)` を維持したまま任意の `analyze(root)` フックを実装し、`{ detections, diagnostics }` を 1 回の走査で返します。診断の `reason` は英小文字・数字・アンダースコアの固定識別子、`evidence` は 1 始まりの行番号のみとします。
 
 ## 3. Registry に登録する
 

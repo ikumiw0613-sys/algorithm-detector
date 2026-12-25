@@ -33,6 +33,12 @@ export function* within(root: Node): Generator<Node> {
   }
 }
 
+export function* callsWithin(root: Node): Generator<Node> {
+  for (const node of within(root)) {
+    if (node.type === "call") yield node;
+  }
+}
+
 export type Imports = ReadonlyMap<string, string>;
 
 export function importedCall(node: Node, imports: Imports): string | undefined {

@@ -177,3 +177,60 @@ it("0始まりの行番号を検出器の不具合として扱う", async () => 
     analyzer.dispose();
   }
 });
+
+it("診断情報の余分なフィールドを除去し、不正な診断を拒否する", async () => {
+  const parser = await loadLocalParser();
+  const safeDetector: Detector = {
+    id: "a",
+    language: "python",
+    displayName: "A",
+    detect: () => [],
+    analyze: root => ({
+      detections: [],
+      diagnostics: [{
+        algorithm: "A",
+        kind: "incomplete",
+        reason: "missing_mark",
+        evidence: { while: 1 },
+        raw: root.text,
+      } as never],
+    }),
+  };
+  const safe = createPythonAnalyzer(parser, new Registry([safeDetector]));
+  try {
+    const result = safe.analyze(request);
+    expect(result.diagnostics).toEqual([{
+      algorithmId: "a",
+      algorithm: "A",
+      kind: "incomplete",
+      reason: "missing_mark",
+      evidence: { while: 1 },
+    }]);
+    expect(JSON.stringify(result)).not.toContain("private_marker");
+  } finally {
+    safe.dispose();
+  }
+
+  const parser2 = await loadLocalParser();
+  const brokenDetector: Detector = {
+    id: "a",
+    language: "python",
+    displayName: "A",
+    detect: () => [],
+    analyze: () => ({
+      detections: [],
+      diagnostics: [{
+        algorithm: "A",
+        kind: "incomplete",
+        reason: "bad reason!",
+        evidence: { while: 1 },
+      }],
+    }),
+  };
+  const broken = createPythonAnalyzer(parser2, new Registry([brokenDetector]));
+  try {
+    expect(() => broken.analyze(request)).toThrow("Detector failed");
+  } finally {
+    broken.dispose();
+  }
+});

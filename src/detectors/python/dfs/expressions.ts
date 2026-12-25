@@ -1,6 +1,9 @@
 import type { Node } from "web-tree-sitter";
-import { args, children, field, isSequence, keyNames, unwrap } from "../../../utils/python/ast.ts";
+import {
+  args, children, field, isSequence, keyNames, sameExpression, unwrap,
+} from "../../../utils/python/ast.ts";
 import { queueMethod } from "../../../utils/python/queue.ts";
+import { path } from "../../../utils/python/subscript.ts";
 
 export function identifier(node: Node): string {
   const value = unwrap(node);
@@ -29,22 +32,79 @@ export function stackCondition(node: Node): string {
   return identifier(test);
 }
 
+export interface AdjacencyRef {
+  source: string;
+  container: string;
+}
+
 // range(n) のような数値ループと、現在地を添字にした隣接リストを区別する。
-export function adjacencySource(node: Node): string {
+export function adjacencyRef(node: Node): AdjacencyRef | undefined {
   const expr = unwrap(node);
-  if (expr.type === "subscript") return identifier(field(expr, "subscript"));
+  if (expr.type === "subscript") {
+    const source = identifier(field(expr, "subscript"));
+    if (source) return { source, container: path(field(expr, "value")) };
+    return;
+  }
   if (expr.type === "attribute" && field(expr, "attribute").text === "children") {
-    return identifier(field(expr, "object"));
+    const source = identifier(field(expr, "object"));
+    if (source) return { source, container: "" };
+    return;
   }
   if (expr.type === "call" && ["reversed", "sorted"].includes(field(expr, "function").text)) {
     const first = args(expr)[0];
-    if (first) return adjacencySource(first);
+    if (first) return adjacencyRef(first);
+    return;
   }
   if (expr.type === "call" && queueMethod(expr).method === "get") {
     const first = args(expr)[0];
-    if (first) return identifier(first);
+    const source = first ? identifier(first) : "";
+    if (source) return { source, container: path(field(field(expr, "function"), "object")) };
+  }
+}
+
+export function adjacencySource(node: Node): string {
+  return adjacencyRef(node)?.source ?? "";
+}
+
+export function aliasName(node: Node): string {
+  const expr = unwrap(node);
+  if (expr.type === "identifier") return expr.text;
+  if (expr.type === "call" && ["reversed", "sorted"].includes(field(expr, "function").text)) {
+    const first = args(expr)[0];
+    if (first) return aliasName(first);
   }
   return "";
+}
+
+export function isRangeCall(node: Node): boolean {
+  const expr = unwrap(node);
+  return expr.type === "call" && identifier(field(expr, "function")) === "range" && args(expr).length >= 1;
+}
+
+// 式の値として参照している変数名を集める（関数名や属性名、文字列は除く）。
+export function valueRefs(root: Node): Set<string> {
+  const refs = new Set<string>();
+  const pending = [root];
+  while (pending.length) {
+    const node = unwrap(pending.pop()!);
+    if (["function_definition", "class_definition", "lambda", "string"].includes(node.type)) continue;
+    if (node.type === "identifier") {
+      refs.add(node.text);
+      continue;
+    }
+    if (node.type === "call") {
+      const fn = unwrap(field(node, "function"));
+      if (fn.type === "attribute") pending.push(field(fn, "object"));
+      pending.push(...args(node));
+      continue;
+    }
+    if (node.type === "attribute") {
+      pending.push(field(node, "object"));
+      continue;
+    }
+    pending.push(...children(node));
+  }
+  return refs;
 }
 
 function isOffset(node: Node, directions: string[]) {
@@ -97,10 +157,32 @@ export interface Visit {
   store: string;
   shape: string;
   key: string[];
+  expr?: Node;
+  exprRefs?: string[];
   line: number;
   position: number;
   symbol?: string;
   equal?: boolean;
+}
+
+// int(val) や tuple(path) のように式でキーを作る set 訪問管理を安全に表現する。
+export function setKey(node: Node): { key: string[]; expr?: Node; exprRefs?: string[] } {
+  const value = unwrap(node);
+  if (value.type === "list") return { key: [] };
+  const ids = keyNames(value);
+  if (ids.length) return { key: ids };
+  if (value.type === "call") {
+    const refs = [...valueRefs(value)];
+    if (refs.length) return { key: [], expr: value, exprRefs: refs };
+  }
+  return { key: [] };
+}
+
+export function sameVisitKey(a: Visit, b: Visit): boolean {
+  if (a.key.length && b.key.length) {
+    return a.key.length === b.key.length && a.key.every((name, i) => name === b.key[i]);
+  }
+  return !!a.expr && !!b.expr && sameExpression(a.expr, b.expr);
 }
 
 export function flag(node: Node): Visit | undefined {
@@ -125,9 +207,54 @@ export function flag(node: Node): Visit | undefined {
   }
 }
 
+export interface MatrixEdge {
+  store: string;
+  indices: [string, string];
+  line: number;
+}
+
 export interface Conditions {
   unvisited: Visit[];
   excluded: { left: string; right: string; line: number }[];
+  ordered: { left: string; right: string; line: number }[];
+  matrixEdges: MatrixEdge[];
+}
+
+function isSentinel(node: Node): boolean {
+  const value = unwrap(node);
+  if (["0", "-1", "None", "False"].includes(value.text)) return true;
+  if (value.type === "identifier" || value.type === "attribute") return true;
+  if (value.type === "call" && identifier(field(value, "function")) === "float") return true;
+  return false;
+}
+
+function matrixEdgeFromComparison(left: Node, right: Node, op: string, truth: boolean, line: number): MatrixEdge | undefined {
+  const leftCell = flag(left);
+  const rightCell = !leftCell ? flag(right) : undefined;
+  const target = leftCell ?? rightCell;
+  if (!target || target.key.length !== 2 || target.key[0] === target.key[1]) return;
+  const other = unwrap(leftCell ? right : left);
+  const flip: Record<string, string> = { "<": ">", ">": "<", "<=": ">=", ">=": "<=" };
+  const dirOp = leftCell ? op : (flip[op] ?? op);
+
+  const positive =
+    (dirOp === "!=" && ["0", "-1", "False", "None"].includes(other.text)) ||
+    (dirOp === "is not" && ["False", "None"].includes(other.text)) ||
+    (dirOp === "==" && ["1", "True"].includes(other.text)) ||
+    (dirOp === "is" && other.text === "True") ||
+    (dirOp === ">" && other.text === "0") ||
+    (dirOp === ">=" && other.text === "1") ||
+    ((dirOp === "!=" || dirOp === "<") && isSentinel(other) && !["0", "1", "True", "False"].includes(other.text));
+
+  const negative =
+    (dirOp === "==" && ["0", "-1", "False", "None"].includes(other.text)) ||
+    (dirOp === "is" && ["False", "None"].includes(other.text)) ||
+    (dirOp === "<=" && other.text === "0") ||
+    ((dirOp === "==" || dirOp === ">=") && isSentinel(other) && !["0", "1", "True", "False"].includes(other.text));
+
+  if ((truth && positive) || (!truth && negative)) {
+    return { store: target.store, indices: [target.key[0], target.key[1]], line };
+  }
 }
 
 // if A and B の内部と if A or B: continue の後は、各項の真偽を個別に利用できる。
@@ -144,9 +271,13 @@ export function addConditions(state: Conditions, node: Node, truth: boolean) {
     addConditions(state, field(test, "argument"), !truth);
     return;
   }
-  if (!truth && test.type === "subscript") {
+  if (test.type === "subscript") {
     const visit = flag(test);
-    if (visit) state.unvisited.push(visit);
+    if (!visit) return;
+    if (!truth) state.unvisited.push(visit);
+    else if (visit.key.length === 2 && visit.key[0] !== visit.key[1]) {
+      state.matrixEdges.push({ store: visit.store, indices: [visit.key[0], visit.key[1]], line });
+    }
     return;
   }
   if (test.type !== "comparison_operator") return;
@@ -155,13 +286,22 @@ export function addConditions(state: Conditions, node: Node, truth: boolean) {
   const [left, right] = operands;
   const op = field(test, "operators").type;
   if (op === (truth ? "not in" : "in") && identifier(right)) {
-    state.unvisited.push({
-      store: right.text, shape: "set", key: keyNames(left), line, position: test.startIndex,
-    });
+    const key = setKey(left);
+    if (key.key.length || key.expr) {
+      state.unvisited.push({
+        store: right.text, shape: "set", ...key, line, position: test.startIndex,
+      });
+    }
   }
   if (op === (truth ? "!=" : "==") && identifier(left) && identifier(right)) {
     state.excluded.push({ left: left.text, right: right.text, line });
   }
+  if (((truth && ["<", ">"].includes(op)) || (!truth && ["<=", ">="].includes(op))) &&
+      identifier(left) && identifier(right)) {
+    state.ordered.push({ left: left.text, right: right.text, line });
+  }
+  const edge = matrixEdgeFromComparison(left, right, op, truth, line);
+  if (edge) state.matrixEdges.push(edge);
   const equal = op === (truth ? "==" : "!=") || op === (truth ? "is" : "is not");
   const unequal = op === (truth ? "!=" : "==") || op === (truth ? "is not" : "is");
   const tile = symbol(right);

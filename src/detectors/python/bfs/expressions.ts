@@ -1,5 +1,5 @@
 import type { Node } from "web-tree-sitter";
-import { args, children, field, isSequence, keyNames, unwrap } from "../../../utils/python/ast.ts";
+import { args, children, field, isSequence, keyNames, parts, unwrap } from "../../../utils/python/ast.ts";
 
 export function queueCondition(condition: Node): string | undefined {
   let test = unwrap(condition);
@@ -27,6 +27,37 @@ export function references(expr: Node, vars: string[]): boolean {
     return children(expr).some(child => references(child, vars));
   }
   return false;
+}
+
+export function referencedVars(expr: Node, vars: string[]): string[] {
+  return vars.filter(name => references(expr, [name]));
+}
+
+// 4方向・8方向・list/tuple 混在などの座標列挙から、各ループ変数と元の現在座標の対応を抽出する。
+export function sequenceCoordinates(iterable: Node, variables: string[], popped: string[]): Map<string, string> {
+  const result = new Map<string, string>();
+  const seq = unwrap(iterable);
+  if (!isSequence(seq) || !variables.length) return result;
+  const entries = children(seq);
+  if (!entries.length) return result;
+  const rows = entries.map(entry => parts(entry));
+  if (rows.some(row => row.length !== variables.length)) return result;
+
+  const usedOrigins = new Set<string>();
+  for (let i = 0; i < variables.length; i++) {
+    const origins = new Set<string>();
+    for (const row of rows) {
+      const matched = referencedVars(row[i], popped);
+      if (matched.length !== 1) return new Map();
+      origins.add(matched[0]);
+    }
+    if (origins.size !== 1) return new Map();
+    const [origin] = origins;
+    if (usedOrigins.has(origin)) return new Map();
+    usedOrigins.add(origin);
+    result.set(variables[i], origin);
+  }
+  return result;
 }
 
 export interface Cell {
