@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
 import type { Parser } from "web-tree-sitter";
-import { loadLocalParser } from "../examples/setup.ts";
-import { inspectPython } from "../src/python.ts";
+import { loadLocalParser } from "../../examples/setup.ts";
+import { inspectPython } from "../../src/parsers/python.ts";
 
 let parser: Parser;
 beforeAll(async () => { parser = await loadLocalParser(); });

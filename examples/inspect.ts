@@ -1,22 +1,27 @@
-import { inspectPython } from "../src/python.ts";
+import { inspectPython } from "../src/parsers/python.ts";
 import { loadLocalParser } from "./setup.ts";
+import { extractQueueVariables } from "../src/utils/python/queue.ts";
+const sample = `
+q = deque()
+q.append(0)
 
-const sample = `from collections import deque
-q = deque([0])
 while q:
     v = q.popleft()
     for nv in graph[v]:
-        if nv not in seen:
-            seen.add(nv)
-            q.append(nv)
+        q.append(nv)
 `;
 
+
 const parser = await loadLocalParser();
+
 try {
-  const kinds = inspectPython(parser, sample, root =>
-    root.namedChildren.map(child => child?.type)
+  const result = inspectPython(
+    parser,
+    sample,
+    extractQueueVariables
   );
-  console.log(kinds);
+
+  console.log(result);
 } finally {
   parser.delete();
 }
